@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gcse-2027-hub-v5';
+const CACHE_NAME = 'gcse-2027-hub-v6';
 const ASSETS = ['./index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

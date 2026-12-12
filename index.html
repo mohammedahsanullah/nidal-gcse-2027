@@ -110,6 +110,12 @@
     #main-content .rounded-xl.border {
       box-shadow: 0 2px 12px -2px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
     }
+    .scroll-strip {
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-x pan-y;
+      overscroll-behavior-x: contain;
+      scroll-behavior: smooth;
+    }
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen canvas-bg vibe-aurora">
@@ -256,6 +262,62 @@
       return `<button onclick="${onclickExpr}" style="${st}" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[34px] transition-opacity">${th.emoji} <span>${esc(label)}</span></button>`;
     }
 
+    const stripScrollPos = {};
+
+    function renderScrollStrip(id, innerHtml, extraClass = '') {
+      return `
+        <div class="flex items-center gap-1.5 min-w-0">
+          <button type="button" id="${id}__prev" onclick="scrollStripBy('${id}', -240)" aria-label="Scroll left" class="hidden sm:inline-flex items-center justify-center shrink-0 w-8 h-8 rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] text-base font-bold shadow-sm transition-opacity hover:border-[var(--primary)]">‹</button>
+          <div id="${id}" data-scroll-strip="1" onscroll="syncScrollStrip('${id}')" onwheel="if(Math.abs(event.deltaY)>Math.abs(event.deltaX)&&this.scrollWidth>this.clientWidth){event.preventDefault();this.scrollLeft+=event.deltaY;}" class="scroll-strip flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 min-w-0 ${extraClass}">${innerHtml}</div>
+          <button type="button" id="${id}__next" onclick="scrollStripBy('${id}', 240)" aria-label="Scroll right" class="hidden sm:inline-flex items-center justify-center shrink-0 w-8 h-8 rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] text-base font-bold shadow-sm transition-opacity hover:border-[var(--primary)]">›</button>
+        </div>`;
+    }
+
+    function scrollStripBy(id, delta) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (typeof el.scrollBy === 'function') {
+        el.scrollBy({ left: delta, behavior: 'smooth' });
+      } else {
+        el.scrollLeft = (el.scrollLeft || 0) + delta;
+      }
+      stripScrollPos[id] = (el.scrollLeft || 0) + delta;
+      syncScrollStrip(id);
+      setTimeout(() => syncScrollStrip(id), 260);
+    }
+
+    function syncScrollStrip(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      stripScrollPos[id] = el.scrollLeft || 0;
+      const prev = document.getElementById(id + '__prev');
+      const next = document.getElementById(id + '__next');
+      const overflow = (el.scrollWidth || 0) - (el.clientWidth || 0);
+      if (overflow <= 2) {
+        if (prev) { prev.style.opacity = '0.3'; prev.disabled = true; }
+        if (next) { next.style.opacity = '0.3'; next.disabled = true; }
+        return;
+      }
+      const atStart = (el.scrollLeft || 0) <= 2;
+      const atEnd = (el.scrollLeft || 0) + (el.clientWidth || 0) >= (el.scrollWidth || 0) - 2;
+      if (prev) { prev.style.opacity = atStart ? '0.3' : '1'; prev.disabled = atStart; }
+      if (next) { next.style.opacity = atEnd ? '0.3' : '1'; next.disabled = atEnd; }
+    }
+
+    function initScrollStrips() {
+      if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+      const els = document.querySelectorAll('[data-scroll-strip="1"]');
+      els.forEach((el) => {
+        if (el.id && typeof stripScrollPos[el.id] === 'number') {
+          const prevBeh = el.style.scrollBehavior;
+          el.style.scrollBehavior = 'auto';
+          el.scrollLeft = stripScrollPos[el.id];
+          el.style.scrollBehavior = prevBeh;
+        }
+        if (el.id) syncScrollStrip(el.id);
+      });
+    }
+
     function ukDateToday() {
       try {
         const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -271,6 +333,9 @@
         selectedDate: ukDateToday(),
         practiceFilter: 'today',
         examFilter: 'all',
+        examView: 'month',
+        examMonth: 'both',
+        examSelectedDate: null,
         paperSubj: 'all',
         paperType: 'all',
         paperSearch: '',
@@ -306,6 +371,8 @@
         return {
           ...defaults,
           ...parsed,
+          examView: parsed.examView || 'month',
+          examMonth: parsed.examMonth || 'both',
           doneSubtopics: parsed.doneSubtopics || {},
           expandedChecklist: parsed.expandedChecklist || {},
           expandedNotes: parsed.expandedNotes || {},
@@ -867,11 +934,10 @@
       const todayQids = new Set(day.q || []);
       const subjects = Object.keys(state.config.subjects);
 
-      const filterBar = `
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-          <button onclick="state.practiceFilter='today'; saveState(); renderCurrentTab();" class="shrink-0 px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[34px] ${state.practiceFilter === 'today' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]'}">Today (${todayQids.size})</button>
-          ${subjects.map((slug) => renderSubjPill(slug, getSubjTheme(slug).short, state.practiceFilter === slug, `state.practiceFilter='${slug}'; saveState(); renderCurrentTab();`)).join('')}
-        </div>`;
+      const filterBar = renderScrollStrip('strip-practice', `
+        <button onclick="state.practiceFilter='today'; saveState(); renderCurrentTab();" class="shrink-0 px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[34px] ${state.practiceFilter === 'today' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]'}">Today (${todayQids.size})</button>
+        ${subjects.map((slug) => renderSubjPill(slug, getSubjTheme(slug).short, state.practiceFilter === slug, `state.practiceFilter='${slug}'; saveState(); renderCurrentTab();`)).join('')}
+      `);
 
       const filteredQs = state.practiceFilter === 'today'
         ? APP_DATA.questions.filter((q) => todayQids.has(q.id))
@@ -951,43 +1017,196 @@
       `;
     }
 
+    function renderExamMonthGrid(year, monthIdx, examsByDate, selectedDate) {
+      const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      const milestones = {
+        '2027-05-07': 'Eng Spoken NEA',
+        '2027-05-31': 'Half-Term',
+        '2027-06-01': 'Half-Term',
+        '2027-06-02': 'Half-Term',
+        '2027-06-03': 'Half-Term',
+        '2027-06-04': 'Half-Term',
+        '2027-06-23': 'Contingency',
+      };
+      const daysInMonth = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+      const cells = [];
+      let firstWeekPadded = false;
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dt = new Date(Date.UTC(year, monthIdx, d));
+        const dow = dt.getUTCDay();
+        if (dow === 0 || dow === 6) continue;
+        if (!firstWeekPadded) {
+          for (let p = 1; p < dow; p++) cells.push(null);
+          firstWeekPadded = true;
+        }
+        const iso = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        cells.push({ day: d, iso });
+      }
+      while (cells.length % 5 !== 0) cells.push(null);
+
+      const headerRow = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((w) => `
+        <div class="text-center text-xs font-semibold text-[var(--muted-foreground)] py-1">${w}</div>`).join('');
+
+      const dayCells = cells.map((c) => {
+        if (!c) {
+          return `<div class="min-h-[82px] rounded-lg border border-dashed border-[var(--border)] opacity-35"></div>`;
+        }
+        const dayExams = examsByDate[c.iso] || [];
+        const milestone = milestones[c.iso] || '';
+        const isSelected = selectedDate === c.iso;
+        const isDouble = dayExams.length >= 2;
+        const hasExams = dayExams.length > 0;
+        const examCountMonth = cells.filter((x) => x && (examsByDate[x.iso] || []).length > 0).length;
+
+        const chipsHtml = dayExams.map((ex) => {
+          const th = getSubjTheme(ex.subject_slug);
+          return `
+            <div class="px-1.5 py-1 rounded text-xs font-semibold leading-tight truncate" style="border-left: 3px solid ${th.hex}; background: ${th.tintBg}; color: ${th.ink};">
+              ${th.emoji} ${esc(th.short)} · ${esc(ex.session)}
+            </div>`;
+        }).join('');
+
+        const cellCls = isSelected
+          ? 'border-[var(--primary)] bg-[var(--background)] cursor-pointer'
+          : hasExams
+            ? 'border-[var(--border)] bg-[var(--background)] cursor-pointer hover:border-[var(--primary)]'
+            : 'border-[var(--border)] bg-[var(--card)] opacity-80';
+        const selStyle = isSelected ? 'box-shadow: 0 0 0 2px var(--primary);' : '';
+
+        return `
+          <div ${hasExams ? `onclick="state.examSelectedDate=(state.examSelectedDate==='${c.iso}'?null:'${c.iso}'); saveState(); renderCurrentTab();"` : ''} style="${selStyle}" class="min-h-[86px] p-1.5 rounded-lg border flex flex-col gap-1 transition-colors ${cellCls}">
+            <div class="flex items-center justify-between gap-1 text-xs">
+              <span class="font-mono font-bold tabular-nums ${hasExams ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}">${c.day}</span>
+              ${isDouble ? '<span class="text-xs font-bold" style="color: var(--warning)" title="Double Exam Day">⚡2x</span>' : ''}
+            </div>
+            ${chipsHtml}
+            ${milestone ? `<span class="mt-auto px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--muted-foreground)] text-xs truncate">${esc(milestone)}</span>` : ''}
+          </div>`;
+      }).join('');
+
+      const monthExamTotal = Object.keys(examsByDate).filter((k) => k.startsWith(`${year}-${String(monthIdx + 1).padStart(2, '0')}`)).reduce((acc, k) => acc + examsByDate[k].length, 0);
+
+      return `
+        <div class="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm sm:text-base font-bold">${monthNames[monthIdx]} ${year}</h2>
+            <span class="px-2.5 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-mono tabular-nums">${monthExamTotal} paper${monthExamTotal === 1 ? '' : 's'}</span>
+          </div>
+          <div class="overflow-x-auto scroll-strip pb-1">
+            <div class="grid grid-cols-5 gap-1.5 min-w-[540px] md:min-w-0">
+              ${headerRow}
+              ${dayCells}
+            </div>
+          </div>
+        </div>`;
+    }
+
     function renderExams() {
       const today = ukDateToday();
       const tt = APP_DATA.timetable;
       const subjects = Object.keys(state.config.subjects);
+      const viewMode = state.examView === 'list' ? 'list' : 'month';
 
-      const filterBar = `
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-          <button onclick="state.examFilter='all'; saveState(); renderCurrentTab();" class="shrink-0 px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[34px] ${state.examFilter === 'all' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]'}">All (${tt.exams.length})</button>
-          ${subjects.map((s) => renderSubjPill(s, getSubjTheme(s).short, state.examFilter === s, `state.examFilter='${s}'; saveState(); renderCurrentTab();`)).join('')}
-        </div>`;
+      const filterBar = renderScrollStrip('strip-exams', `
+        <button onclick="state.examFilter='all'; saveState(); renderCurrentTab();" class="shrink-0 px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[34px] ${state.examFilter === 'all' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]'}">All (${tt.exams.length})</button>
+        ${subjects.map((s) => renderSubjPill(s, getSubjTheme(s).short, state.examFilter === s, `state.examFilter='${s}'; saveState(); renderCurrentTab();`)).join('')}
+      `);
 
       const filtered = tt.exams.filter((e) => state.examFilter === 'all' || e.subject_slug === state.examFilter);
 
-      const rows = filtered.map((e) => {
-        const th = getSubjTheme(e.subject_slug);
-        const dLeft = daysBetween(today, e.date);
-        const isDouble = !!e.double_day;
-        return `
-          <div class="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5" style="border-left: 5px solid ${th.hex};">
-            <div class="space-y-1 min-w-0">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="font-bold text-sm" style="color: ${th.ink}">${th.emoji} ${esc(e.subject)}</span>
-                <span class="px-2 py-0.5 rounded-md text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] tabular-nums">${esc(shortDateLabel(e.date))} · ${esc(e.session)}</span>
-                ${isDouble ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold border border-[var(--border)]" style="color: var(--warning)">⚡ Double</span>' : ''}
-              </div>
-              <div class="text-xs text-[var(--muted-foreground)]">${esc(e.paper)} · <strong class="text-[var(--foreground)]">${esc(e.duration)}</strong></div>
+      let bodyHtml = '';
+      if (viewMode === 'month') {
+        const examsByDate = {};
+        filtered.forEach((e) => {
+          examsByDate[e.date] = examsByDate[e.date] || [];
+          examsByDate[e.date].push(e);
+        });
+
+        const monthFilter = state.examMonth || 'both';
+        const monthBar = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <button onclick="state.examMonth='both'; saveState(); renderCurrentTab();" class="px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[32px] ${monthFilter === 'both' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]'}">May &amp; Jun</button>
+              <button onclick="state.examMonth='2027-05'; saveState(); renderCurrentTab();" class="px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[32px] ${monthFilter === '2027-05' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]'}">May 2027</button>
+              <button onclick="state.examMonth='2027-06'; saveState(); renderCurrentTab();" class="px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[32px] ${monthFilter === '2027-06' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)] border-[var(--border)]'}">June 2027</button>
             </div>
-            <div class="shrink-0">
-              <span class="px-2.5 py-1 rounded-full text-xs font-mono font-semibold tabular-nums" style="background: ${th.tintBg}; color: ${th.ink};">${dLeft > 0 ? dLeft + 'd' : 'Today'}</span>
-            </div>
+            <span class="text-xs text-[var(--muted-foreground)]">Tap any exam day for details</span>
           </div>`;
-      }).join('');
+
+        let detailCard = '';
+        const selExams = state.examSelectedDate ? (examsByDate[state.examSelectedDate] || []) : [];
+        if (state.examSelectedDate && selExams.length) {
+          const prevDt = new Date(state.examSelectedDate + 'T12:00:00Z');
+          prevDt.setUTCDate(prevDt.getUTCDate() - 1);
+          const prevIso = prevDt.toISOString().slice(0, 10);
+          const dLeft = daysBetween(today, state.examSelectedDate);
+          detailCard = `
+            <div class="p-3.5 rounded-xl border border-[var(--primary)] bg-[var(--card)] space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-sm">📅 ${esc(shortDateLabel(state.examSelectedDate))}</span>
+                  <span class="px-2 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-mono tabular-nums">${dLeft > 0 ? dLeft + 'd left' : 'Exam day'}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  ${APP_DATA.days[prevIso] ? `<button onclick="state.selectedDate='${prevIso}'; switchTab('today')" class="px-2.5 py-1 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold min-h-[32px]">Night-Before Prep →</button>` : ''}
+                  <button onclick="state.examSelectedDate=null; saveState(); renderCurrentTab();" class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--secondary)] text-xs font-semibold min-h-[32px]" aria-label="Close day details">✕</button>
+                </div>
+              </div>
+              <div class="space-y-2">
+                ${selExams.map((e) => {
+                  const th = getSubjTheme(e.subject_slug);
+                  return `
+                    <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] space-y-1" style="border-left: 4px solid ${th.hex};">
+                      <div class="flex flex-wrap items-center justify-between gap-1.5">
+                        <span class="font-bold text-xs sm:text-sm" style="color: ${th.ink}">${th.emoji} ${esc(e.subject)} (${esc(e.board)} ${esc(e.code)})</span>
+                        <span class="px-2 py-0.5 rounded-full text-xs font-semibold" style="background: ${th.tintBg}; color: ${th.ink}">${esc(e.session)} · ${esc(e.duration)}</span>
+                      </div>
+                      <div class="text-xs text-[var(--foreground)]">${esc(e.paper)}</div>
+                    </div>`;
+                }).join('')}
+              </div>
+            </div>`;
+        }
+
+        const grids = [
+          (monthFilter === 'both' || monthFilter === '2027-05') ? renderExamMonthGrid(2027, 4, examsByDate, state.examSelectedDate) : '',
+          (monthFilter === 'both' || monthFilter === '2027-06') ? renderExamMonthGrid(2027, 5, examsByDate, state.examSelectedDate) : '',
+        ].join('');
+
+        bodyHtml = `${monthBar}${detailCard}<div class="space-y-3">${grids}</div>`;
+      } else {
+        const rows = filtered.map((e) => {
+          const th = getSubjTheme(e.subject_slug);
+          const dLeft = daysBetween(today, e.date);
+          const isDouble = !!e.double_day;
+          return `
+            <div class="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5" style="border-left: 5px solid ${th.hex};">
+              <div class="space-y-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="font-bold text-sm" style="color: ${th.ink}">${th.emoji} ${esc(e.subject)}</span>
+                  <span class="px-2 py-0.5 rounded-md text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] tabular-nums">${esc(shortDateLabel(e.date))} · ${esc(e.session)}</span>
+                  ${isDouble ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold border border-[var(--border)]" style="color: var(--warning)">⚡ Double</span>' : ''}
+                </div>
+                <div class="text-xs text-[var(--muted-foreground)]">${esc(e.paper)} · <strong class="text-[var(--foreground)]">${esc(e.duration)}</strong></div>
+              </div>
+              <div class="shrink-0">
+                <span class="px-2.5 py-1 rounded-full text-xs font-mono font-semibold tabular-nums" style="background: ${th.tintBg}; color: ${th.ink};">${dLeft > 0 ? dLeft + 'd' : 'Today'}</span>
+              </div>
+            </div>`;
+        }).join('');
+        bodyHtml = `<div class="space-y-2">${rows}</div>`;
+      }
 
       return `
-        <div>
-          <h1 class="text-xl font-bold tracking-tight">2027 Exam Dates</h1>
-          <p class="text-xs text-[var(--muted-foreground)]">10 May – 18 Jun · Half-Term 31 May–4 Jun · Results 19 Aug</p>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 class="text-xl font-bold tracking-tight">2027 Exam Dates</h1>
+            <p class="text-xs text-[var(--muted-foreground)]">10 May – 18 Jun · Half-Term 31 May–4 Jun · Results 19 Aug</p>
+          </div>
+          <div class="inline-flex rounded-xl border border-[var(--border)] bg-[var(--card)] p-0.5 gap-0.5 shrink-0">
+            <button onclick="state.examView='month'; saveState(); renderCurrentTab();" class="px-3 py-1.5 rounded-lg text-xs font-semibold min-h-[34px] ${viewMode === 'month' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">📅 Month</button>
+            <button onclick="state.examView='list'; saveState(); renderCurrentTab();" class="px-3 py-1.5 rounded-lg text-xs font-semibold min-h-[34px] ${viewMode === 'list' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">📋 List</button>
+          </div>
         </div>
 
         <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
@@ -1008,7 +1227,7 @@
         </div>
 
         ${filterBar}
-        <div class="space-y-2">${rows}</div>
+        ${bodyHtml}
       `;
     }
 
@@ -1179,7 +1398,7 @@
         </div>
 
         <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-2.5">
-          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">${phasesPillBar}</div>
+          ${renderScrollStrip('strip-phases', phasesPillBar)}
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)] pt-1 border-t border-[var(--border)]">
             <span class="font-medium text-[var(--foreground)]">${esc(activePhase.name)}</span>
             <span class="font-mono tabular-nums">${activePhase.weekday_minutes}m/day · ${activePhase.weekend_minutes}m wknd</span>
@@ -1192,7 +1411,7 @@
             <span class="text-xs font-semibold tabular-nums">Wk ${wIdx + 1}/${totalWeeks} · ${esc(shortDateLabel(weekDates[0], true))} – ${esc(shortDateLabel(weekDates[weekDates.length - 1], true))}</span>
             <button onclick="state.ttWeekOffset=Math.min(${totalWeeks - 1},(state.ttWeekOffset||0)+1); saveState(); renderCurrentTab();" class="px-3 py-1.5 rounded-lg border border-[var(--border)] text-xs font-medium min-h-[34px]">→</button>
           </div>
-          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">${filterPills}</div>
+          ${renderScrollStrip('strip-plan-subj', filterPills)}
         </div>
 
         <div class="space-y-2.5">${weekCards || '<div class="p-4 rounded-xl border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--muted-foreground)]">No sessions for this subject in this week.</div>'}</div>
@@ -1265,9 +1484,9 @@
         </div>
 
         <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-2.5">
-          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">${subjPills}</div>
+          ${renderScrollStrip('strip-papers-subj', subjPills)}
           <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">${dtPills}</div>
+            <div class="flex-1 min-w-0">${renderScrollStrip('strip-papers-dt', dtPills)}</div>
             <input id="paper-search-input" type="search" value="${esc(state.paperSearch)}" oninput="state.paperSearch=this.value; const pos=this.selectionStart; renderCurrentTab(); const inp=document.getElementById('paper-search-input'); if(inp){inp.focus(); inp.setSelectionRange(pos,pos);}" placeholder="Search year or topic (e.g. 2025)..." class="sm:ml-auto sm:w-56 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] text-xs min-h-[36px]" />
           </div>
         </div>
@@ -1283,9 +1502,7 @@
           </button>
           ${state.showFeedbackSheet ? `
             <div class="p-3.5 pt-0 border-t border-[var(--border)] space-y-3">
-              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-3">
-                ${Object.keys(APP_DATA.feedback).map((s) => renderSubjPill(s, getSubjTheme(s).short, fbSubj === s, `state.feedbackSubj='${s}'; saveState(); renderCurrentTab();`)).join('')}
-              </div>
+              <div class="pt-3">${renderScrollStrip('strip-feedback-subj', Object.keys(APP_DATA.feedback).map((s) => renderSubjPill(s, getSubjTheme(s).short, fbSubj === s, `state.feedbackSubj='${s}'; saveState(); renderCurrentTab();`)).join(''))}</div>
               ${fb ? `
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
                   <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] space-y-1.5">
@@ -1611,11 +1828,15 @@
         document.title = `Nidal Khalique — ${activeNav.label} · GCSE 2027`;
       }
       updateChromeCounters();
+      initScrollStrips();
     }
 
     window.addEventListener('themechange', () => {
       renderNav();
       renderCurrentTab();
+    });
+    window.addEventListener('resize', () => {
+      initScrollStrips();
     });
 
     applyBgVibe();
