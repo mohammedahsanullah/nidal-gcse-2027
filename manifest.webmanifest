@@ -1,0 +1,18 @@
+{
+  "name": "Nidal Khalique — GCSE 2027 Revision Hub",
+  "short_name": "Nidal GCSE '27",
+  "description": "Personal Summer 2027 GCSE revision planner, past-paper question practice, official mark-scheme grader, and grade tracker across all 9 subjects.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
